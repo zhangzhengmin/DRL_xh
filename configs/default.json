@@ -130,6 +130,32 @@
       "visdom": "是否默认启用 Visdom 可视化。"
     },
     "mode": "long",
+    "staged_hybrid": {
+      "_comment": "LC初始化的两阶段HC。独立入口 python -m agent.ppo.train_staged_hybrid；不改变原mode。以下预算是试验起点，需检查验证曲线。",
+      "lc_config_csv": "",
+      "warmup_episodes": 200,
+      "min_warmup_episodes": 100,
+      "eval_every": 25,
+      "patience": 3,
+      "relative_tolerance": 0.001,
+      "search_rounds": 3,
+      "adapt_episodes": 50,
+      "reward_scale": 10000,
+      "validation_seeds": [
+        100000,
+        100001,
+        100002,
+        100003,
+        100004
+      ],
+      "test_seeds": [
+        200000,
+        200001,
+        200002,
+        200003,
+        200004
+      ]
+    },
     "item_scenarios": [2, 4, 6, 10],
     "months": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12],
     "item_scenario": 10,
@@ -164,6 +190,7 @@
     },
     "instance_dir": "data/instances",
     "ppo_output_dir": "result/ppo",
+    "staged_hybrid_output_dir": "result/ppo_staged_hybrid",
     "baseline_output_dir": "result/baselines"
   }
 }
