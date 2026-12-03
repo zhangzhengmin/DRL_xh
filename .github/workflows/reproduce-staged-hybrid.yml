@@ -1,0 +1,98 @@
+name: Reproduce LC and staged HC
+on:
+  workflow_dispatch:
+    inputs:
+      months:
+        description: 'Month numbers as JSON; default covers all 12 demand scenarios'
+        required: true
+        default: '[1,2,3,4,5,6,7,8,9,10,11,12]'
+      seed:
+        description: 'Training seed (repeat with other seeds for statistical robustness)'
+        required: true
+        default: '0'
+      lc_episodes:
+        description: 'LC training episodes (paper configuration: 1000)'
+        required: true
+        default: '1000'
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+env:
+  PYTHONHASHSEED: '0'
+  OMP_NUM_THREADS: '1'
+  OPENBLAS_NUM_THREADS: '1'
+  MKL_NUM_THREADS: '1'
+jobs:
+  lc:
+    name: LC month ${{ matrix.month }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      max-parallel: 12
+      matrix:
+        month: ${{ fromJSON(inputs.months) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install CPU dependencies
+        run: |
+          python -m pip install numpy==2.2.6 gymnasium==1.1.1
+          python -m pip install torch==2.7.1 --index-url https://download.pytorch.org/whl/cpu
+      - name: Validate staged training
+        run: python -m unittest discover -s test -p 'test_staged_hybrid.py'
+      - name: Train LC on original order data
+        env:
+          MONTH: ${{ matrix.month }}
+          TRAIN_SEED: ${{ inputs.seed }}
+          LC_EPISODES: ${{ inputs.lc_episodes }}
+        run: |
+          mkdir -p result/reproduction
+          python -u run_reproduction.py --stage lc --month "$MONTH" --seed "$TRAIN_SEED" --lc-episodes "$LC_EPISODES" 2>&1 | tee "result/reproduction/lc_m${MONTH}.log"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: lc-m${{ matrix.month }}-seed${{ inputs.seed }}
+          path: result/reproduction/
+          retention-days: 90
+  staged:
+    name: HC month ${{ matrix.month }}
+    needs: lc
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      max-parallel: 12
+      matrix:
+        month: ${{ fromJSON(inputs.months) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install CPU dependencies
+        run: |
+          python -m pip install numpy==2.2.6 gymnasium==1.1.1
+          python -m pip install torch==2.7.1 --index-url https://download.pytorch.org/whl/cpu
+      - uses: actions/download-artifact@v4
+        with:
+          name: lc-m${{ matrix.month }}-seed${{ inputs.seed }}
+          path: result/reproduction/
+      - name: Train staged HC and evaluate with held-out dispatcher seeds
+        env:
+          MONTH: ${{ matrix.month }}
+          TRAIN_SEED: ${{ inputs.seed }}
+          LC_EPISODES: ${{ inputs.lc_episodes }}
+        run: |
+          python -u run_reproduction.py --stage staged --month "$MONTH" --seed "$TRAIN_SEED" --lc-episodes "$LC_EPISODES" 2>&1 | tee "result/reproduction/hc_m${MONTH}.log"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: hc-m${{ matrix.month }}-seed${{ inputs.seed }}
+          path: result/reproduction/
+          retention-days: 90
