@@ -4,7 +4,7 @@ import copy
 import csv
 import pickle
 import random
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Any
 
 import numpy as np
@@ -132,7 +132,7 @@ def case_stem(mode: str, item_count: int, month: int, seed: int) -> str:
     return f"{mode}_i{item_count}_m{month:02d}_seed{seed}"
 
 
-def load_orders(parameters: dict[str, Any], item_count: int, month: int):
+def load_orders(parameters: dict[str, Any], item_count: int, month: int, *, compact=True):
     order_path = order_instance_path(parameters, item_count, month)
     if not order_path.exists():
         raise FileNotFoundError(
@@ -140,7 +140,41 @@ def load_orders(parameters: dict[str, Any], item_count: int, month: int):
             "Generate configured instances first with: python -m data.generate_orders"
         )
     with order_path.open("rb") as f:
-        return pickle.load(f)
+        orders = PortableOrderUnpickler(f).load()
+    return compact_order_metadata(orders) if compact else orders
+
+
+def compact_order_metadata(orders):
+    """Intern identical, read-only config metadata within this loaded fixture.
+
+    The simulator mutates order/item state, never their configuration dictionaries.
+    Every episode still deep-copies the fixture, isolating all mutable state and
+    metadata from the source. Existing item/list aliases are left untouched.
+    """
+    pool, seen = {}, set()
+    for order in orders:
+        for obj in [order, *order.items, *order.unpicked_items, *order.picked_items]:
+            if id(obj) in seen:
+                continue
+            seen.add(id(obj))
+            for name in ("parameters", "parameter"):
+                metadata = getattr(obj, name)
+                key = pickle.dumps(metadata, protocol=5)
+                setattr(obj, name, pool.setdefault(key, metadata))
+    return orders
+
+
+class PortableOrderUnpickler(pickle.Unpickler):
+    """Read existing order fixtures without instantiating a foreign OS path.
+
+    Paths embedded in the original fixtures are configuration metadata. Preserve
+    their Windows syntax; do not alter orders, times, items, or random draws.
+    Only load trusted project fixtures, as with ordinary pickle.load().
+    """
+    def find_class(self, module, name):
+        if module == "pathlib" and name == "WindowsPath":
+            return PureWindowsPath
+        return super().find_class(module, name)
 
 
 def init_base_env(parameters: dict[str, Any]) -> WarehouseEnv:
@@ -220,7 +254,7 @@ def step_env(env: WarehouseEnv, action: np.ndarray, mode: str, decision_index: i
 def make_episode_env(base_env: WarehouseEnv, orders):
     env = copy.deepcopy(base_env)
     env.total_time = order_total_time(env.parameters, orders) or env.total_time
-    state = env.reset(copy.deepcopy(orders))
+    state = env.reset(orders)  # reset already makes isolated deep copies
     return env, state
 
 
